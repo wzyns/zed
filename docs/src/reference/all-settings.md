@@ -5212,18 +5212,24 @@ To enable LSP folding ranges for a specific language:
 
 ## Auto Fold Imports {#auto-fold-imports}
 
-Enable **Auto Fold Imports** in the Settings Editor to fold multi-line import
-groups when you open a file. The setting defaults to `false` and works
-independently of [LSP Folding Ranges](#lsp-folding-ranges).
+Zed folds multi-line import groups by default when you open a file. To keep
+imports expanded, turn off **Auto Fold Imports** in the Settings Editor.
 
-Zed only folds ranges that the language server marks as `imports`. It preserves
-restored folds and skips groups that would hide a cursor or selection. If you
-unfold a group, it stays open as you edit.
+Zed folds ranges that the language server marks as `imports`. For Java, Zed
+can also identify imports locally while the language server starts. Enable
+[LSP Folding Ranges](#lsp-folding-ranges) to keep a fold button in the gutter
+after you expand the imports.
 
-To enable this only for Java, add the following to your `settings.json`:
+Zed preserves restored folds and skips groups that would hide a cursor or
+selection. If you expand a group, it stays open while you edit. When you
+reopen a file with no saved folds, Zed folds its imports again.
+
+To fold imports only in Java files, set the global default to `false` and
+enable it for Java in your `settings.json`.
 
 ```json [settings]
 {
+  "auto_fold_imports": false,
   "languages": {
     "Java": {
       "auto_fold_imports": true

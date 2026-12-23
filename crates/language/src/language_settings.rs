@@ -110,7 +110,7 @@ pub struct LanguageSettings {
     /// Controls whether folding ranges from language servers are used instead of
     /// tree-sitter and indent-based folding.
     pub document_folding_ranges: DocumentFoldingRanges,
-    /// Whether to fold import groups identified by the language server when opening a file.
+    /// Whether to fold multi-line import groups when opening a file.
     pub auto_fold_imports: bool,
     /// Controls the source of document symbols used for outlines and breadcrumbs.
     pub document_symbols: DocumentSymbols,
@@ -873,7 +873,7 @@ impl settings::Settings for AllLanguageSettings {
                 language_servers: settings.language_servers.unwrap(),
                 semantic_tokens: settings.semantic_tokens.unwrap(),
                 document_folding_ranges: settings.document_folding_ranges.unwrap(),
-                auto_fold_imports: settings.auto_fold_imports.unwrap_or_default(),
+                auto_fold_imports: settings.auto_fold_imports.unwrap_or(true),
                 document_symbols: settings.document_symbols.unwrap(),
                 allow_rewrap: settings.allow_rewrap.unwrap(),
                 show_edit_predictions: settings.show_edit_predictions.unwrap(),
@@ -1077,6 +1077,38 @@ mod tests {
     use gpui::TestAppContext;
     use settings::{LocalSettingsKind, LocalSettingsPath, WorktreeId};
     use util::rel_path::rel_path;
+
+    #[gpui::test]
+    fn test_auto_fold_imports_defaults_and_overrides(cx: &mut App) {
+        let mut store = SettingsStore::new(cx, &settings::default_settings());
+        store.register_setting::<AllLanguageSettings>();
+        assert!(
+            store
+                .get::<AllLanguageSettings>(None)
+                .defaults
+                .auto_fold_imports
+        );
+
+        for enabled in [true, false] {
+            store
+                .set_user_settings(
+                    &serde_json::json!({
+                        "auto_fold_imports": enabled,
+                        "languages": {"Java": {"auto_fold_imports": !enabled}},
+                    })
+                    .to_string(),
+                    cx,
+                )
+                .expect("user settings should load");
+            let settings = store.get::<AllLanguageSettings>(None);
+            assert_eq!(settings.defaults.auto_fold_imports, enabled);
+            let java = settings
+                .languages
+                .get(&LanguageName::from("Java"))
+                .expect("Java settings should load");
+            assert_eq!(java.auto_fold_imports, !enabled);
+        }
+    }
 
     #[gpui::test]
     fn test_file_types_preserves_valid_patterns(cx: &mut TestAppContext) {

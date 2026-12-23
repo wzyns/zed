@@ -666,9 +666,9 @@ pub struct LanguageSettingsContent {
     ///
     /// Default: "off"
     pub document_folding_ranges: Option<DocumentFoldingRanges>,
-    /// Automatically fold multi-line import groups identified by the language server when opening a file.
+    /// Automatically fold multi-line import groups when opening a file.
     ///
-    /// Default: false
+    /// Default: true
     pub auto_fold_imports: Option<bool>,
     /// Controls the source of document symbols used for outlines and breadcrumbs.
     ///

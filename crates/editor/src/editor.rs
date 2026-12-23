@@ -10223,6 +10223,7 @@ impl Editor {
                 });
             }
             multi_buffer::Event::Reparsed(buffer_id) => {
+                self.try_fold_java_imports(window, cx);
                 self.refresh_runnables(Some(*buffer_id), window, cx);
                 self.refresh_selected_text_highlights(&self.display_snapshot(cx), true, window, cx);
                 self.colorize_brackets(true, cx);
@@ -11260,8 +11261,6 @@ impl Editor {
             && WorkspaceSettings::get(None, cx).restore_on_startup
                 != RestoreOnStartupBehavior::EmptyTab
         {
-            // A restored workspace can also have all its imports explicitly unfolded.
-            self.pending_auto_fold_imports = false;
             let buffer_snapshot = OnceCell::new();
 
             // Get file path for path-based fold lookup
@@ -11771,6 +11770,7 @@ impl Editor {
 
         if !self.buffer().read(cx).is_singleton() || self.needs_initial_data_update {
             self.needs_initial_data_update = false;
+            self.try_fold_java_imports(window, cx);
             self.update_lsp_data(None, window, cx);
             self.refresh_runnables(None, window, cx);
         }

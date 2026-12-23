@@ -11522,7 +11522,7 @@ fn non_editor_language_settings_data() -> Box<[SettingsPageItem]> {
             }),
             SettingsPageItem::SettingItem(SettingItem {
                 title: "Auto Fold Imports",
-                description: "Fold multi-line import groups identified by the language server when opening a file.",
+                description: "Fold multi-line import groups when opening a file.",
                 field: Box::new(SettingField {
                     organization_override: None,
                     json_path: Some("languages.$(language).auto_fold_imports"),

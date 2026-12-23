@@ -55,10 +55,19 @@ impl Editor {
                         .update_in(cx, |editor, window, cx| {
                             let settings = LanguageSettings::for_buffer(buffer.read(cx), cx);
                             if let Some(ranges) = &ranges
-                                && std::mem::take(&mut editor.pending_auto_fold_imports)
+                                && editor.pending_auto_fold_imports
                                 && settings.auto_fold_imports
                             {
-                                editor.fold_imports(ranges, window, cx);
+                                // JDT LS may answer before the Java syntax tree is ready.
+                                if ranges.iter().any(|range| range.is_imports)
+                                    || !buffer.read(cx).language().is_some_and(|language| {
+                                        language.name().as_ref() == "Java"
+                                            && language.grammar().is_some()
+                                    })
+                                {
+                                    editor.pending_auto_fold_imports = false;
+                                    editor.fold_imports(ranges, window, cx);
+                                }
                             }
                             if settings.document_folding_ranges.enabled() {
                                 editor.display_map.update(cx, |display_map, cx| {
@@ -75,6 +84,45 @@ impl Editor {
                 })
             },
         );
+    }
+
+    pub(super) fn try_fold_java_imports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pending_auto_fold_imports {
+            return;
+        }
+        let Some(buffer) = self.buffer.read(cx).as_singleton() else {
+            return;
+        };
+        let buffer = buffer.read(cx);
+        if !buffer
+            .language()
+            .is_some_and(|language| language.name().as_ref() == "Java")
+            || !LanguageSettings::for_buffer(buffer, cx).auto_fold_imports
+        {
+            return;
+        }
+        let snapshot = buffer.snapshot();
+        let Some(layer) = snapshot.syntax_layers().next() else {
+            return;
+        };
+        let root = layer.node();
+        if root.kind() != "program" {
+            return;
+        }
+
+        self.pending_auto_fold_imports = false;
+        let mut cursor = root.walk();
+        let mut imports = root
+            .named_children(&mut cursor)
+            .filter(|node| node.kind() == "import_declaration");
+        let Some(first) = imports.next() else { return };
+        let Some(last) = imports.last() else { return };
+        let range = LspFoldingRange {
+            range: snapshot.anchor_after(first.end_byte())..snapshot.anchor_before(last.end_byte()),
+            collapsed_text: None,
+            is_imports: true,
+        };
+        self.fold_imports(&[range], window, cx);
     }
 
     fn fold_imports(
@@ -201,15 +249,8 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_auto_fold_imports_without_lsp_folding(cx: &mut TestAppContext) {
-        init_test(cx, |settings| {
-            settings
-                .languages
-                .0
-                .entry("Java".into())
-                .or_default()
-                .auto_fold_imports = Some(true);
-        });
+    async fn test_auto_fold_imports_by_default_without_lsp_folding(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
         let mut cx = java_editor(cx).await;
         let mut requests =
             cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
