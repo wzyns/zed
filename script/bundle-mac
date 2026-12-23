@@ -130,6 +130,9 @@ mv Cargo.toml.backup Cargo.toml
 popd
 echo "Bundled ${app_path}"
 
+# AppKit uses CFBundleName for the app menu even when the menu has an explicit title.
+plutil -replace CFBundleName -string "Zed.wzyns" "${app_path}/Contents/Info.plist"
+
 # DocumentTypes.plist references CFBundleTypeIconFile "Document", so the bundle must contain Document.icns.
 # We use the app icon as a placeholder document icon for now.
 document_icon_source="crates/zed/resources/Document.icns"
