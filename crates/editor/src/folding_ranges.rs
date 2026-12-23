@@ -1,14 +1,16 @@
-use language::language_settings::LanguageSettings;
+use language::{Point, language_settings::LanguageSettings};
+use multi_buffer::AnchorRangeExt;
+use project::lsp_store::LspFoldingRange;
 use text::BufferId;
 use ui::{Context, Window};
 
-use crate::{Editor, LSP_REQUEST_DEBOUNCE_TIMEOUT, LspDataKind};
+use crate::{DisplayMap, Editor, LSP_REQUEST_DEBOUNCE_TIMEOUT, LspDataKind};
 
 impl Editor {
     pub(super) fn refresh_folding_ranges(
         &mut self,
         for_buffer: Option<BufferId>,
-        _window: &Window,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         if !self.lsp_data_enabled() || !self.use_document_folding_ranges {
@@ -22,9 +24,9 @@ impl Editor {
             .lsp_data_buffers(for_buffer, cx)
             .into_iter()
             .filter(|buffer| {
-                LanguageSettings::for_buffer(buffer.read(cx), cx)
-                    .document_folding_ranges
-                    .enabled()
+                let settings = LanguageSettings::for_buffer(buffer.read(cx), cx);
+                settings.document_folding_ranges.enabled()
+                    || (self.pending_auto_fold_imports && settings.auto_fold_imports)
             })
             .collect();
         self.spawn_lsp_data_tasks(
@@ -35,7 +37,7 @@ impl Editor {
             |buffer, cx| {
                 let project = project.clone();
                 let buffer_id = buffer.read(cx).remote_id();
-                cx.spawn(async move |editor, cx| {
+                cx.spawn_in(window, async move |editor, cx| {
                     cx.background_executor()
                         .timer(LSP_REQUEST_DEBOUNCE_TIMEOUT)
                         .await;
@@ -50,16 +52,59 @@ impl Editor {
                     let ranges = task.await;
 
                     editor
-                        .update(cx, |editor, cx| {
-                            editor.display_map.update(cx, |display_map, cx| {
-                                display_map.set_lsp_folding_ranges(buffer_id, ranges, cx);
-                            });
-                            cx.notify();
+                        .update_in(cx, |editor, window, cx| {
+                            let settings = LanguageSettings::for_buffer(buffer.read(cx), cx);
+                            if let Some(ranges) = &ranges
+                                && std::mem::take(&mut editor.pending_auto_fold_imports)
+                                && settings.auto_fold_imports
+                            {
+                                editor.fold_imports(ranges, window, cx);
+                            }
+                            if settings.document_folding_ranges.enabled() {
+                                editor.display_map.update(cx, |display_map, cx| {
+                                    display_map.set_lsp_folding_ranges(
+                                        buffer_id,
+                                        ranges.unwrap_or_default(),
+                                        cx,
+                                    );
+                                });
+                                cx.notify();
+                            }
                         })
                         .ok();
                 })
             },
         );
+    }
+
+    fn fold_imports(
+        &mut self,
+        ranges: &[LspFoldingRange],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !ranges.iter().any(|range| range.is_imports) {
+            return;
+        }
+        let snapshot = self.display_snapshot(cx);
+        let buffer = snapshot.buffer_snapshot();
+        let selections = self.selections.all::<Point>(&snapshot);
+        let mut imports = ranges
+            .iter()
+            .filter(|range| range.is_imports)
+            .filter_map(|range| {
+                DisplayMap::lsp_folding_crease(range.clone(), buffer, &snapshot.fold_placeholder)
+            })
+            .filter(|crease| {
+                let range = crease.range().to_point(buffer);
+                range.start.row < range.end.row
+                    && !selections
+                        .iter()
+                        .any(|selection| selection.start < range.end && selection.end > range.start)
+            })
+            .collect::<Vec<_>>();
+        imports.dedup_by(|a, b| a.range() == b.range());
+        self.fold_creases(imports, false, window, cx);
     }
 
     pub fn document_folding_ranges_enabled(&self, cx: &ui::App) -> bool {
@@ -119,6 +164,179 @@ mod tests {
         editor_tests::{init_test, update_test_language_settings},
         test::editor_lsp_test_context::EditorLspTestContext,
     };
+
+    async fn java_editor(cx: &mut TestAppContext) -> EditorLspTestContext {
+        let java = language::Language::new(
+            language::LanguageConfig {
+                name: "Java".into(),
+                matcher: language::LanguageMatcher {
+                    path_suffixes: vec!["java".into()],
+                    ..Default::default()
+                }
+                .into(),
+                ..Default::default()
+            },
+            None,
+        );
+        EditorLspTestContext::new(
+            java,
+            lsp::ServerCapabilities {
+                folding_range_provider: Some(lsp::FoldingRangeProviderCapability::Simple(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await
+    }
+
+    fn imports(start_line: u32, end_line: u32) -> FoldingRange {
+        FoldingRange {
+            start_line,
+            start_character: None,
+            end_line,
+            end_character: None,
+            kind: Some(lsp::FoldingRangeKind::Imports),
+            collapsed_text: None,
+        }
+    }
+
+    #[gpui::test]
+    async fn test_auto_fold_imports_without_lsp_folding(cx: &mut TestAppContext) {
+        init_test(cx, |settings| {
+            settings
+                .languages
+                .0
+                .entry("Java".into())
+                .or_default()
+                .auto_fold_imports = Some(true);
+        });
+        let mut cx = java_editor(cx).await;
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![
+                    imports(0, 1),
+                    imports(2, 2),
+                    imports(3, 4),
+                    FoldingRange {
+                        kind: None,
+                        ..imports(5, 6)
+                    },
+                    FoldingRange {
+                        kind: Some(lsp::FoldingRangeKind::Comment),
+                        ..imports(7, 8)
+                    },
+                ]))
+            });
+        let text = "import a.A;\nimport b.B;\nimport c.C;\nimport d.D;\nimport ˇe.E;\nclass C {\n}\n/* abc\n */";
+        cx.set_state(text);
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        cx.assert_editor_state(text);
+        assert_eq!(
+            cx.display_text(),
+            "import a.A;⋯\nimport c.C;\nimport d.D;\nimport e.E;\nclass C {\n}\n/* abc\n */"
+        );
+        cx.update_editor(|editor, _, cx| {
+            assert!(!editor.document_folding_ranges_enabled(cx));
+        });
+    }
+
+    #[gpui::test]
+    async fn test_auto_fold_imports_once(cx: &mut TestAppContext) {
+        init_test(cx, |settings| {
+            settings.defaults.auto_fold_imports = Some(true);
+            settings.defaults.document_folding_ranges = Some(DocumentFoldingRanges::On);
+        });
+        let mut cx = java_editor(cx).await;
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![imports(0, 1)]))
+            });
+        cx.set_state("ˇimport a.A;\nimport b.B;\nclass C {}");
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        assert_eq!(cx.display_text(), "import a.A;⋯\nclass C {}");
+        cx.update_editor(|editor, window, cx| {
+            editor.unfold_at(MultiBufferRow(0), window, cx);
+        });
+        cx.set_state("ˇimport a.A;\nimport b.B;\nclass D {}");
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        assert_eq!(cx.display_text(), "import a.A;\nimport b.B;\nclass D {}");
+    }
+
+    #[gpui::test]
+    async fn test_auto_fold_imports_respects_language_override(cx: &mut TestAppContext) {
+        init_test(cx, |settings| {
+            settings.defaults.auto_fold_imports = Some(true);
+            settings.defaults.document_folding_ranges = Some(DocumentFoldingRanges::On);
+            settings
+                .languages
+                .0
+                .entry("Java".into())
+                .or_default()
+                .auto_fold_imports = Some(false);
+        });
+        let mut cx = java_editor(cx).await;
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![imports(0, 1)]))
+            });
+        cx.set_state("ˇimport a.A;\nimport b.B;");
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        assert_eq!(cx.display_text(), "import a.A;\nimport b.B;");
+    }
+
+    #[gpui::test]
+    async fn test_auto_fold_imports_preserves_existing_folds(cx: &mut TestAppContext) {
+        init_test(cx, |settings| {
+            settings.defaults.auto_fold_imports = Some(true);
+            settings.defaults.document_folding_ranges = Some(DocumentFoldingRanges::On);
+        });
+        let mut cx = java_editor(cx).await;
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![imports(0, 1)]))
+            });
+        cx.set_state("ˇimport a.A;\nimport b.B;\nclass C {\n}");
+        cx.update_editor(|editor, window, cx| {
+            editor.fold_ranges(
+                vec![language::Point::new(2, 9)..language::Point::new(3, 1)],
+                false,
+                window,
+                cx,
+            );
+        });
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        assert_eq!(cx.display_text(), "import a.A;\nimport b.B;\nclass C {⋯");
+    }
+
+    #[gpui::test]
+    async fn test_auto_fold_imports_only_on_initial_response(cx: &mut TestAppContext) {
+        init_test(cx, |settings| {
+            settings.defaults.auto_fold_imports = Some(true);
+            settings.defaults.document_folding_ranges = Some(DocumentFoldingRanges::On);
+        });
+        let mut cx = java_editor(cx).await;
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![]))
+            });
+        cx.set_state("ˇclass C {}");
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+
+        let mut requests =
+            cx.set_request_handler::<lsp::request::FoldingRangeRequest, _, _>(|_, _, _| async {
+                Ok(Some(vec![imports(0, 1)]))
+            });
+        cx.set_state("ˇimport a.A;\nimport b.B;\nclass C {}");
+        assert!(requests.next().await.is_some());
+        cx.run_until_parked();
+        assert_eq!(cx.display_text(), "import a.A;\nimport b.B;\nclass C {}");
+    }
 
     #[gpui::test]
     async fn test_lsp_folding_ranges_populates_creases(cx: &mut TestAppContext) {

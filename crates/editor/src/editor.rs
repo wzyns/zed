@@ -1190,6 +1190,7 @@ pub struct Editor {
     code_lens: Option<CodeLensState>,
     post_scroll_update: Task<()>,
     use_document_folding_ranges: bool,
+    pending_auto_fold_imports: bool,
     inlay_hints: Option<LspInlayHintData>,
     folding_newlines: Task<()>,
     select_next_options: Option<SelectSearchOptions>,
@@ -2549,6 +2550,7 @@ impl Editor {
             colors: None,
             code_lens: None,
             use_document_folding_ranges: false,
+            pending_auto_fold_imports: false,
             inlay_hints: None,
             next_color_inlay_id: 0,
             post_scroll_update: Task::ready(()),
@@ -2732,7 +2734,10 @@ impl Editor {
             }
 
             if let Some(buffer) = multi_buffer.read(cx).as_singleton() {
-                editor.register_buffer(buffer.read(cx).remote_id(), cx);
+                let buffer = buffer.read(cx);
+                editor.pending_auto_fold_imports = buffer.language().is_none()
+                    || LanguageSettings::for_buffer(buffer, cx).auto_fold_imports;
+                editor.register_buffer(buffer.remote_id(), cx);
             }
             editor.report_editor_event(ReportEditorEvent::EditorOpened, None, cx);
         }
@@ -11255,6 +11260,8 @@ impl Editor {
             && WorkspaceSettings::get(None, cx).restore_on_startup
                 != RestoreOnStartupBehavior::EmptyTab
         {
+            // A restored workspace can also have all its imports explicitly unfolded.
+            self.pending_auto_fold_imports = false;
             let buffer_snapshot = OnceCell::new();
 
             // Get file path for path-based fold lookup

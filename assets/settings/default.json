@@ -1480,6 +1480,9 @@
   // - "on": Use LSP folding wherever possible, falling back to tree-sitter and indent-based folding when no results were returned by the server.
   "document_folding_ranges": "off",
 
+  // Automatically fold multi-line import groups identified by the language server when opening a file.
+  "auto_fold_imports": false,
+
   // Controls the source of document symbols used for outlines and breadcrumbs.
   //
   // Options:

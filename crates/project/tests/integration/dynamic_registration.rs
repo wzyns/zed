@@ -3940,6 +3940,7 @@ async fn fetch_all_lsp_data(
     labels.folding_ranges.extend(
         folding_ranges
             .await
+            .unwrap_or_default()
             .into_iter()
             .filter_map(|folding_range| folding_range.collapsed_text)
             .map(|collapsed_text| collapsed_text.to_string()),

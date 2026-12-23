@@ -6096,6 +6096,7 @@ impl LspCommand for GetFoldingRanges {
                 LspFoldingRange {
                     range: start..end,
                     collapsed_text,
+                    is_imports: folding_range.kind == Some(lsp::FoldingRangeKind::Imports),
                 }
             })
             .collect())
@@ -6127,8 +6128,10 @@ impl LspCommand for GetFoldingRanges {
     ) -> proto::GetFoldingRangesResponse {
         let mut ranges = Vec::with_capacity(response.len());
         let mut collapsed_texts = Vec::with_capacity(response.len());
+        let mut is_imports = Vec::with_capacity(response.len());
         for folding_range in response {
             ranges.push(serialize_anchor_range(folding_range.range));
+            is_imports.push(folding_range.is_imports);
             collapsed_texts.push(
                 folding_range
                     .collapsed_text
@@ -6139,6 +6142,7 @@ impl LspCommand for GetFoldingRanges {
         proto::GetFoldingRangesResponse {
             ranges,
             collapsed_texts,
+            is_imports,
             version: serialize_version(buffer_version),
         }
     }
@@ -6165,9 +6169,11 @@ impl LspCommand for GetFoldingRanges {
                     .map(Some)
                     .chain(std::iter::repeat(None)),
             )
-            .map(|(range, collapsed_text)| {
+            .enumerate()
+            .map(|(index, (range, collapsed_text))| {
                 Ok(LspFoldingRange {
                     range: deserialize_anchor_range(range)?,
+                    is_imports: message.is_imports.get(index).copied().unwrap_or_default(),
                     collapsed_text: collapsed_text
                         .filter(|t| !t.is_empty())
                         .map(SharedString::from),

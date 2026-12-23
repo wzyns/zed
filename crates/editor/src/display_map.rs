@@ -958,36 +958,41 @@ impl DisplayMap {
             return;
         }
 
-        let base_placeholder = self.fold_placeholder.clone();
-        let creases = ranges.into_iter().filter_map(|folding_range| {
-            let mb_range =
-                snapshot.buffer_anchor_range_to_anchor_range(folding_range.range.clone())?;
-            let placeholder = if let Some(collapsed_text) = folding_range.collapsed_text {
-                FoldPlaceholder {
-                    render: Arc::new({
-                        let collapsed_text = collapsed_text.clone();
-                        move |fold_id, _fold_range, cx: &mut gpui::App| {
-                            use gpui::{Element as _, ParentElement as _};
-                            FoldPlaceholder::fold_element(fold_id, cx)
-                                .child(collapsed_text.clone())
-                                .into_any()
-                        }
-                    }),
-                    constrain_width: false,
-                    merge_adjacent: base_placeholder.merge_adjacent,
-                    type_tag: base_placeholder.type_tag,
-                    collapsed_text: Some(collapsed_text),
-                }
-            } else {
-                base_placeholder.clone()
-            };
-            Some(Crease::simple(mb_range, placeholder))
-        });
-
+        let creases = ranges
+            .into_iter()
+            .filter_map(|range| Self::lsp_folding_crease(range, &snapshot, &self.fold_placeholder));
         let new_ids = self.crease_map.insert(creases, &snapshot);
         if !new_ids.is_empty() {
             self.lsp_folding_crease_ids.insert(buffer_id, new_ids);
         }
+    }
+
+    pub(super) fn lsp_folding_crease(
+        folding_range: LspFoldingRange,
+        snapshot: &MultiBufferSnapshot,
+        base_placeholder: &FoldPlaceholder,
+    ) -> Option<Crease<Anchor>> {
+        let mb_range = snapshot.buffer_anchor_range_to_anchor_range(folding_range.range)?;
+        let placeholder = if let Some(collapsed_text) = folding_range.collapsed_text {
+            FoldPlaceholder {
+                render: Arc::new({
+                    let collapsed_text = collapsed_text.clone();
+                    move |fold_id, _fold_range, cx: &mut gpui::App| {
+                        use gpui::{Element as _, ParentElement as _};
+                        FoldPlaceholder::fold_element(fold_id, cx)
+                            .child(collapsed_text.clone())
+                            .into_any()
+                    }
+                }),
+                constrain_width: false,
+                merge_adjacent: base_placeholder.merge_adjacent,
+                type_tag: base_placeholder.type_tag,
+                collapsed_text: Some(collapsed_text),
+            }
+        } else {
+            base_placeholder.clone()
+        };
+        Some(Crease::simple(mb_range, placeholder))
     }
 
     /// Removes all LSP folding-range creases for a single buffer.
