@@ -572,7 +572,7 @@ async fn match_symbols(
     symbols: Vec<Symbol>,
     query: &str,
     limit: usize,
-    cancel_flag: &AtomicBool,
+    cancel_flag: Arc<AtomicBool>,
     executor: gpui::BackgroundExecutor,
 ) -> Vec<SearchMatch> {
     if symbols.is_empty() {
@@ -587,7 +587,7 @@ async fn match_symbols(
         .map(|(id, symbol)| StringMatchCandidate::new(id, symbol.label.filter_text()))
         .collect();
     fuzzy_nucleo::match_strings_async(
-        &candidates,
+        Arc::new(candidates),
         query,
         StringMatchOptions {
             max_results: max_results(limit),
@@ -829,12 +829,12 @@ impl PickerDelegate for SearchEverywhereDelegate {
                     Vec::new()
                 } else {
                     fuzzy_nucleo::match_path_sets(
-                        &candidate_sets,
+                        candidate_sets,
                         &query,
                         &None,
                         PathMatchOptions {
                             max_results: max_results(limit),
-                            cancel_flag: Some(&cancel_flag),
+                            cancel_flag: Some(cancel_flag.clone()),
                             case: Case::Ignore,
                         },
                         executor.clone(),
@@ -846,11 +846,11 @@ impl PickerDelegate for SearchEverywhereDelegate {
                 };
 
                 let actions: Vec<SearchMatch> = fuzzy_nucleo::match_strings_async(
-                    &action_candidates,
+                    Arc::new(action_candidates),
                     &query,
                     StringMatchOptions {
                         max_results: max_results(limit),
-                        cancel_flag: Some(&cancel_flag),
+                        cancel_flag: Some(cancel_flag.clone()),
                         case: Case::Ignore,
                         ..Default::default()
                     },
@@ -876,14 +876,16 @@ impl PickerDelegate for SearchEverywhereDelegate {
                 match tab {
                     SearchTab::Classes => results.push(
                         Group::Classes,
-                        match_symbols(class_symbols, &query, limit, &cancel_flag, executor).await,
+                        match_symbols(class_symbols, &query, limit, cancel_flag.clone(), executor)
+                            .await,
                     ),
                     SearchTab::Symbols => {
                         let mut symbols = class_symbols;
                         symbols.extend(other_symbols);
                         results.push(
                             Group::Symbols,
-                            match_symbols(symbols, &query, limit, &cancel_flag, executor).await,
+                            match_symbols(symbols, &query, limit, cancel_flag.clone(), executor)
+                                .await,
                         );
                     }
                     SearchTab::Files => results.push(Group::Files, files),
@@ -893,13 +895,18 @@ impl PickerDelegate for SearchEverywhereDelegate {
                             class_symbols,
                             &query,
                             limit,
-                            &cancel_flag,
+                            cancel_flag.clone(),
                             executor.clone(),
                         )
                         .await;
-                        let symbols =
-                            match_symbols(other_symbols, &query, limit, &cancel_flag, executor)
-                                .await;
+                        let symbols = match_symbols(
+                            other_symbols,
+                            &query,
+                            limit,
+                            cancel_flag.clone(),
+                            executor,
+                        )
+                        .await;
                         results.push(Group::Classes, classes);
                         results.push(Group::Files, files);
                         results.push(Group::Symbols, symbols);
