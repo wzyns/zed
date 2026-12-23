@@ -26,10 +26,11 @@ use crate::project_settings::ProjectSettings;
 pub struct LspFoldingRange {
     pub range: Range<Anchor>,
     pub collapsed_text: Option<SharedString>,
+    pub is_imports: bool,
 }
 
 pub(super) type FoldingRangeTask =
-    Shared<Task<std::result::Result<Vec<LspFoldingRange>, Arc<anyhow::Error>>>>;
+    Shared<Task<std::result::Result<Option<Vec<LspFoldingRange>>, Arc<anyhow::Error>>>>;
 
 #[derive(Debug, Default)]
 pub(super) struct FoldingRangeData {
@@ -43,6 +44,22 @@ impl FoldingRangeData {
         self.ranges.remove(&server_id);
         self.fetched_servers.remove(&server_id);
         RunningFetch::discard_if_queried(&mut self.ranges_update, server_id);
+    }
+
+    fn sorted_ranges(&self, buffer: &Buffer) -> Option<Vec<LspFoldingRange>> {
+        // A server that returned zero ranges has answered. A server still starting up has not.
+        if self.ranges.is_empty() {
+            return None;
+        }
+        let snapshot = buffer.snapshot();
+        Some(
+            self.ranges
+                .values()
+                .flatten()
+                .cloned()
+                .sorted_by(|a, b| a.range.start.cmp(&b.range.start, &snapshot))
+                .collect(),
+        )
     }
 
     fn evict(&mut self, for_server: Option<LanguageServerId>) {
@@ -95,7 +112,7 @@ impl LspStore {
         Ok(proto::Ack {})
     }
 
-    /// Returns a task that resolves to the folding ranges for the given buffer.
+    /// Returns the folding ranges for the given buffer, or `None` if no server answered.
     ///
     /// Caches results per buffer version so repeated calls for the same version
     /// return immediately. Deduplicates concurrent in-flight requests.
@@ -103,7 +120,7 @@ impl LspStore {
         &mut self,
         buffer: &Entity<Buffer>,
         cx: &mut Context<Self>,
-    ) -> Task<Vec<LspFoldingRange>> {
+    ) -> Task<Option<Vec<LspFoldingRange>>> {
         let version_queried_for = buffer.read(cx).version();
         let buffer_id = buffer.read(cx).remote_id();
 
@@ -121,16 +138,7 @@ impl LspStore {
                 ) {
                     Some(missing_servers) => servers_to_query = Some(missing_servers),
                     None => {
-                        let snapshot = buffer.read(cx).snapshot();
-                        return Task::ready(
-                            cached
-                                .ranges
-                                .values()
-                                .flatten()
-                                .cloned()
-                                .sorted_by(|a, b| a.range.start.cmp(&b.range.start, &snapshot))
-                                .collect(),
-                        );
+                        return Task::ready(cached.sorted_ranges(buffer.read(cx)));
                     }
                 }
             }
@@ -209,14 +217,7 @@ impl LspStore {
                                     folding.fetched_servers = queried_servers;
                                 }
                             }
-                            let snapshot = buffer.read(cx).snapshot();
-                            folding
-                                .ranges
-                                .values()
-                                .flatten()
-                                .cloned()
-                                .sorted_by(|a, b| a.range.start.cmp(&b.range.start, &snapshot))
-                                .collect()
+                            folding.sorted_ranges(buffer.read(cx))
                         })
                         .map_err(Arc::new)
                 }

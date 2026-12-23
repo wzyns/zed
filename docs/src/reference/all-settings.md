@@ -5210,6 +5210,28 @@ To enable LSP folding ranges for a specific language:
 }
 ```
 
+## Auto Fold Imports {#auto-fold-imports}
+
+Enable **Auto Fold Imports** in the Settings Editor to fold multi-line import
+groups when you open a file. The setting defaults to `false` and works
+independently of [LSP Folding Ranges](#lsp-folding-ranges).
+
+Zed only folds ranges that the language server marks as `imports`. It preserves
+restored folds and skips groups that would hide a cursor or selection. If you
+unfold a group, it stays open as you edit.
+
+To enable this only for Java, add the following to your `settings.json`:
+
+```json [settings]
+{
+  "languages": {
+    "Java": {
+      "auto_fold_imports": true
+    }
+  }
+}
+```
+
 ## LSP Document Symbols
 
 - Description: Controls the source of document symbols used for outlines and breadcrumbs. This is an LSP feature — when enabled, tree-sitter is not used for document symbols, and the language server's `textDocument/documentSymbol` response is used instead.
