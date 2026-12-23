@@ -1585,8 +1585,6 @@ impl ProjectItem for Editor {
                     data.entries.get(&file.abs_path(cx))
                 })
         {
-            // An empty restored set can mean the user explicitly unfolded the imports.
-            editor.pending_auto_fold_imports = false;
             if !restoration_data.folds.is_empty() {
                 editor.fold_ranges(
                     clip_ranges(&restoration_data.folds, buffer_snapshot),

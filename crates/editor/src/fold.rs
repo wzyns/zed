@@ -590,6 +590,7 @@ impl Editor {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pending_auto_fold_imports = false;
         if self.buffer.read(cx).is_singleton() {
             let display_map = self.display_map.update(cx, |map, cx| map.snapshot(cx));
             self.unfold_ranges(
@@ -653,6 +654,7 @@ impl Editor {
             return;
         }
 
+        self.pending_auto_fold_imports = false;
         self.display_map.update(cx, |map, cx| map.fold(creases, cx));
 
         if auto_scroll {
@@ -871,8 +873,6 @@ impl Editor {
 
     pub(super) fn folds_did_change(&mut self, cx: &mut Context<Self>) {
         use text::ToOffset as _;
-
-        self.pending_auto_fold_imports = false;
 
         if self.mode.is_minimap()
             || WorkspaceSettings::get(None, cx).restore_on_startup
